@@ -98,9 +98,9 @@ class PyPhotoFinder:
         '''
         banner("List Android photos")
         self._android_photos = self._android_device.stat_photos(remote_path)
-        print(f"Android photos: {len(self._android_photos)}")
+        print(f"Found {len(self._android_photos)} photos on the Android device")
         if self._debug:
-            print(f"First 4 Android photos:")
+            print(f"First 4 photos:")
             print("\n".join(map(str, self._android_photos[:4])))
 
 
@@ -290,7 +290,8 @@ class AndroidDevice:
         if self._debug:
             banner(f"Executing command: {command_line}")
         command = ['adb', 'shell'] + command_line.split(' ')
-        print(command)
+        if self._debug:
+            print(command)
 
         start_time = time.time()
         result = subprocess.run(command, capture_output=True, text=True)
@@ -421,6 +422,7 @@ class PyPhotoFinderUI(tk.Tk):
         self._log_queue = queue.Queue()
         self._done_queue = queue.Queue()
         self._progress_queue = queue.Queue()
+        self._missing_filenames_prompt_queue = queue.Queue()
         self._cancel_copy_event = threading.Event()
         sys.stdout = QueueWriter(self._log_queue)
         sys.stderr = sys.stdout
@@ -625,6 +627,17 @@ class PyPhotoFinderUI(tk.Tk):
                 filename = f": {basename}" if debug else ""
                 self._copy_progress_text.set(f"{state} {position} of {total}{filename}")
         try:
+            missing_filenames = self._missing_filenames_prompt_queue.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            if missing_filenames and messagebox.askyesno(
+                    APP_NAME,
+                    f"Display the names of all {len(missing_filenames)} photos that would be copied?",
+                    parent=self):
+                print("\nMissing photos to copy:")
+                print("\n".join(missing_filenames))
+        try:
             error, cancelled = self._done_queue.get_nowait()
             self._done(error, cancelled)
         except queue.Empty:
@@ -786,8 +799,7 @@ class PyPhotoFinderUI(tk.Tk):
 
     def _do_find_missing(self):
         self._missing_photos = self._finder.find_missing_android_photos()
-        print("\nMissing photos:")
-        print("\n".join(sorted(self._missing_photos)))
+        self._missing_filenames_prompt_queue.put(sorted(self._missing_photos))
 
     def _copy_missing(self):
         _, _, sync_dir = self._directories()
