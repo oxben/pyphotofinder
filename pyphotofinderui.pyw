@@ -26,6 +26,7 @@ Shell commands supported by ADB mainly comes from Toybox:
 Default photo filename on Pixel phones: PXL_20240423_084532187.jpg (len: 26)
 Default photo filename on Motorola phones: IMG_20240423_084532187.jpg or IMG_20240423_084532187_HDR.jpg
 Default video filename on Motorola phones: VID_20240423_084532187.mp4
+Default photo filename on Samsung phones : YYYYMMDD_hhmmss.jpg
 
 Author: oxben@free.fr
 """
@@ -48,9 +49,12 @@ from tkinter.scrolledtext import ScrolledText
 
 # Android Debug Bridge path
 ADB_PATH = r"C:\Apps\android-platform-tools-2612"
+APP_NAME = "AndroidPhotoSync"
 
 # Android default camera photos path
 ANDROID_DCIM_PATH = "/sdcard/DCIM/Camera"
+
+PHOTO_DATE_RE = re.compile(r"(?:[A-Z]+_)?(\d{4})(\d{2})\d{2}_\d{6}\d*.*\.\w{3}")
 
 
 #-------------------------------------------------------------------------------
@@ -200,7 +204,7 @@ class PyPhotoFinder:
             if cancel_event is not None and cancel_event.is_set():
                 cancelled = True
                 break
-            date_match = re.match(r"[A-Z]+_(\d\d\d\d)(\d\d)\d\d_\d\d\d\d\d\d[\d]*.*\.\w\w\w", basename)
+            date_match = PHOTO_DATE_RE.match(basename)
             if date_match:
                 year, month = date_match.groups()
                 dest_dir = os.path.join(self._sync_dir, f"{year}-{month}")
@@ -411,7 +415,7 @@ class PyPhotoFinderUI(tk.Tk):
 
     def __init__(self, directories):
         super().__init__()
-        self.title("PyPhotoFinder")
+        self.title(APP_NAME)
         self.geometry("900x600")
 
         self._log_queue = queue.Queue()
@@ -534,7 +538,7 @@ class PyPhotoFinderUI(tk.Tk):
                 max_progress_updates = 0
             if max_progress_updates < 1:
                 messagebox.showerror(
-                    "PyPhotoFinder",
+                    APP_NAME,
                     "Maximum progress updates must be a positive whole number.",
                     parent=dialog,
                 )
@@ -544,7 +548,7 @@ class PyPhotoFinderUI(tk.Tk):
             try:
                 self._settings.save()
             except OSError as error:
-                messagebox.showerror("PyPhotoFinder", f"Cannot save settings to {SETTINGS_PATH}:\n{error}",
+                messagebox.showerror(APP_NAME, f"Cannot save settings to {SETTINGS_PATH}:\n{error}",
                                      parent=dialog)
                 return
             self._apply_settings()
@@ -717,7 +721,7 @@ class PyPhotoFinderUI(tk.Tk):
 
     def _check_directory(self, path, name):
         if not path or not os.path.isdir(path):
-            messagebox.showerror("PyPhotoFinder", f"{name} directory does not exist:\n{path}")
+            messagebox.showerror(APP_NAME, f"{name} directory does not exist:\n{path}")
             return False
         return True
 
@@ -758,10 +762,10 @@ class PyPhotoFinderUI(tk.Tk):
     def _copy_missing(self):
         _, _, sync_dir = self._directories()
         if not sync_dir:
-            messagebox.showerror("PyPhotoFinder", "Synched directory is not set")
+            messagebox.showerror(APP_NAME, "Synched directory is not set")
             return
         if not messagebox.askyesno(
-                "PyPhotoFinder",
+                APP_NAME,
                 f"Copy {len(self._missing_photos)} photos from the Android device to\n{sync_dir} ?"):
             return
         self._finder._sync_dir = sync_dir

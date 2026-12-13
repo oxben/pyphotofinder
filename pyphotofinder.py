@@ -42,6 +42,7 @@ Shell commands supported by ADB mainly comes from Toybox:
 - http://landley.net/toybox/status.html
 
 Default photo filename on Pixel phones: PXL_20240423_084532187.jpg (len: 26)
+Samsung photo filename format: YYYYMMDD_hhmmss.jpg
 
 Author: oxben@free.fr
 """
@@ -60,6 +61,7 @@ ADB_PATH = r"C:\Apps\android-platform-tools-2612"
 
 # Android default camera photos path
 ANDROID_DCIM_PATH = "/sdcard/DCIM/Camera"
+PHOTO_DATE_RE = re.compile(r"(?:[A-Z]+_)?(\d{4})(\d{2})\d{2}_\d{6}\d*.*\.\w{3}")
 
 # Debug mode
 DEBUG=True
@@ -79,7 +81,7 @@ def main():
     dst_dir = sys.argv[2]
     sync_dir = sys.argv[3]
 
-    banner("PyPhotoFinder")
+    banner("AndroidPhotoSync")
     android = AndroidDevice(debug=DEBUG)
     finder = PyPhotoFinder(src_dir, dst_dir, sync_dir, android, debug=DEBUG)
     finder.parse_reference_tree()
@@ -207,7 +209,7 @@ class PyPhotoFinder:
 
         start_time = time.time()
         for basename, photo in missing_photos.items():
-            date_match = re.match(r"[A-Z]+_(\d\d\d\d)(\d\d)\d\d_\d\d\d\d\d\d[\d]*.*\.\w\w\w", basename)
+            date_match = PHOTO_DATE_RE.match(basename)
             if date_match:
                 year, month = date_match.groups()
                 dest_dir = os.path.join(self._sync_dir, f"{year}-{month}")
@@ -260,7 +262,7 @@ class PyPhotoFinder:
         files_present = 0
         files_missing = 0
         # Regex for extracting date (year, month) from photos filename
-        img_re = re.compile("[A-Z]+_(\d\d\d\d)(\d\d)\d\d_\d\d\d\d\d\d[\d]*.*\.\w\w\w")
+        img_re = PHOTO_DATE_RE
 
         # Go through the source tree
         start_time = time.time()
