@@ -1,14 +1,43 @@
 #!/usr/bin/python3
 
-"""
+r"""
 Script to synchronize photos from two directories or from an Android device
 and a directory.
 
 Find files from src_dir not present in dst_dir and move them to synched_dir
 python .\pyphotofinder.py E:\SyncPhonePhotos\PhotosPixel4a\ D:\Photos\ E:\SyncPhonePhotos\synched\
 
+Algorithm (steps executed by main()):
+1. Read src_directory, dst_directory and synched_directory from the command line
+   (print usage and exit if fewer than 3 arguments are given).
+2. Create an AndroidDevice (ADB wrapper) and a PyPhotoFinder.
+3. parse_reference_tree(): walk dst_directory (the reference tree where photos are
+   finally stored) and index every .jpg/.mp4 file by basename as
+   {basename: [(fullpath, size), ...]}. Duplicated basenames are kept in the list
+   and counted.
+4. list_android_photos(): list the photos in the Android camera directory
+   (ANDROID_DCIM_PATH) through ADB and get their name and size.
+5. find_missing_android_photos(): for each Android photo, look up its basename in
+   the index:
+   - basename not indexed: the photo is missing from dst_directory;
+   - basename indexed but no entry with the same size: the photo is reported as
+     having a non-matching size;
+   - basename indexed with an entry of the same size: the photo is already present.
+   The number of missing photos and of photos with non-matching size is printed,
+   and the missing photos are returned.
+6. (Currently disabled) parse_import_tree(): walk src_directory and, for each
+   .jpg/.mp4 file, check whether a file with the same name and size exists in the
+   index. Matching files are moved to synched_directory; the others are moved to
+   synched_directory\missing\YEAR-MONTH\ (date extracted from the filename, e.g.
+   PXL_20240423_084532187.jpg) or to synched_directory\missing\ if no date can be
+   extracted.
+   Pulling missing photos from the Android device to src_directory is not
+   implemented yet (see pull_android_photos_to_src_dir()).
+
 Android Debug Bridge is used to retrieve the files from the Android device:
 - Doc: https://developer.android.com/tools/adb?hl=en
+- Download: https://developer.android.com/tools/releases/platform-tools#downloads
+
 Shell commands supported by ADB mainly comes from Toybox:
 - http://landley.net/toybox/status.html
 
@@ -27,7 +56,7 @@ import time
 
 
 # Android Debug Bridge path
-ADB_PATH = r"C:\Apps\android-platform-tools-2407"
+ADB_PATH = r"C:\Apps\android-platform-tools-2612"
 
 # Android default camera photos path
 ANDROID_DCIM_PATH = "/sdcard/DCIM/Camera"
@@ -56,6 +85,12 @@ def main():
     finder.parse_reference_tree()
     finder.list_android_photos()
     finder.find_missing_android_photos()
+
+    # Ask user if they want to pull missing photos from the Android device to the source directory
+    user_input = input("Do you want to pull missing photos from the Android device to the source directory? (y/n): ")
+    if user_input.lower() == "y":
+        finder.pull_android_photos_to_src_dir()
+
     #finder.parse_import_tree()
 
     # android_photos = android.list_photos()
@@ -79,10 +114,20 @@ def banner(str):
 
 class PyPhotoFinder:
 
-    IDX_NAME = 0
-    IDX_SIZE = 1
-
+    IDX_NAME = 0 # Index of the full file name (path) in a photo tuple (fullname, size).
+    IDX_SIZE = 1 # Index of the file size, in bytes, in a photo tuple (fullname, size).
+    
     def __init__(self, src_dir, dst_dir, sync_dir, android_device, debug=False):
+        '''
+        Initialize the photo finder.
+
+        Args:
+            src_dir: Import directory containing the photos to synchronize.
+            dst_dir: Reference (destination) directory where the photos are finally stored.
+            sync_dir: Directory where already synchronized photos are moved.
+            android_device: AndroidDevice instance used to list photos on the device.
+            debug: If True, print additional debug information such as elapsed times.
+        '''
         self._src_dir = src_dir
         self._dst_dir = dst_dir
         self._sync_dir = sync_dir
@@ -92,12 +137,12 @@ class PyPhotoFinder:
         self._debug = debug
 
 
-    def list_android_photos(self):
+    def list_android_photos(self, remote_path=ANDROID_DCIM_PATH):
         '''
         List all photos from the Android device and get their size
         '''
         banner("List Android photos")
-        self._android_photos = self._android_device.stat_photos(ANDROID_DCIM_PATH)
+        self._android_photos = self._android_device.stat_photos(remote_path)
         print(f"Android photos: {len(self._android_photos)}")
         print("\n".join(map(str, self._android_photos[:4])))
 
@@ -144,6 +189,38 @@ class PyPhotoFinder:
         print(f"Photos with non-matching size: {len(diff_size_photos)}")
 
         return missing_photos
+
+
+    def copy_missing_android_photos(self, missing_photos):
+        """
+        For each missing photo, copy it from the Android device to the sync directory
+        in a subdirectory named '<YEAR>-<MONTH>' using its date.
+        The date is extracted from the filename.
+        If no date is present copy it to 'dateless' directory.
+        Use AndroidDevice.copy_file_from_device() to opy the file.
+
+        Args:
+            missing_photos (dict): Dictionary of missing photos with basename as
+            key and photo info as value.
+        """
+        banner("Copy missing photos...")
+
+        start_time = time.time()
+        for basename, photo in missing_photos.items():
+            date_match = re.match(r"[A-Z]+_(\d\d\d\d)(\d\d)\d\d_\d\d\d\d\d\d[\d]*.*\.\w\w\w", basename)
+            if date_match:
+                year, month = date_match.groups()
+                dest_dir = os.path.join(self._sync_dir, f"{year}-{month}")
+            else:
+                dest_dir = os.path.join(self._sync_dir, "dateless")
+            os.makedirs(dest_dir, exist_ok=True)
+            dest_path = os.path.join(dest_dir, basename)
+            self._android_device.copy_file_from_device(photo[self.IDX_NAME], dest_path)
+            if self._debug:
+                print(f"Copied {basename} to {dest_path}")
+        end_time = time.time()
+        if self._debug:
+            print(f"Elapsed time: {end_time - start_time:.3f} seconds")
 
 
     def parse_reference_tree(self):
@@ -288,11 +365,16 @@ class AndroidDevice:
         '''
         Use stat command to list all photos contained under the specified directory
         of an Android device and get their size
+
+        Raises:
+            RuntimeError: If ADB cannot stat the photos.
         '''
         result = self.execute_shell_command(f"stat -c %n@%s {remote_path}/*.jpg {remote_path}/*.mp4")
-        if not result:
-            print("ERROR: Failed to stat photos")
-            return []
+        if result is None:
+            raise RuntimeError(
+                "Failed to stat photos. Check the ADB error above and confirm the device "
+                "is connected and authorized (run `adb devices`)."
+            )
         files_and_sizes = [tuple(line.split('@')) for line in result.splitlines()]
         return files_and_sizes  # Return as a list of tuples (filename, size_in_bytes)
 
