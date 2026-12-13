@@ -501,6 +501,11 @@ class PyPhotoFinderUI(tk.Tk):
             progress_row, text="Cancel", command=self._cancel_copy, state=tk.DISABLED)
         self._cancel_copy_button.pack(side=tk.LEFT, padx=(8, 0))
 
+        self._activity_progress_frame = ttk.Frame(self)
+        self._activity_progress = ttk.Progressbar(
+            self._activity_progress_frame, mode="indeterminate")
+        self._activity_progress.pack(fill=tk.X)
+
         self._log = ScrolledText(self, state=tk.DISABLED, wrap=tk.NONE, font=("Consolas", 9))
         self._log.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
@@ -669,7 +674,14 @@ class PyPhotoFinderUI(tk.Tk):
         except OSError as error:
             print(f"WARNING: Cannot save settings to {SETTINGS_PATH}: {error}")
 
-    def _run_in_thread(self, status, work, remembered_paths=(), show_copy_progress=False):
+    def _run_in_thread(
+        self,
+        status,
+        work,
+        remembered_paths=(),
+        show_copy_progress=False,
+        show_indeterminate_progress=False,
+    ):
         if self._busy:
             return
         self._remember_paths(remembered_paths)
@@ -680,12 +692,18 @@ class PyPhotoFinderUI(tk.Tk):
         self._copy_progress_value = 0
         self._copy_progress_text.set("")
         self._cancel_copy_event.clear()
+        self._activity_progress.stop()
+        self._activity_progress_frame.pack_forget()
         if show_copy_progress:
             self._cancel_copy_button.configure(state=tk.NORMAL, text="Cancel")
             self._copy_progress_frame.pack(fill=tk.X, padx=8, pady=(8, 0), before=self._log)
         else:
             self._cancel_copy_button.configure(state=tk.DISABLED, text="Cancel")
             self._copy_progress_frame.pack_forget()
+            if show_indeterminate_progress:
+                self._activity_progress_frame.pack(
+                    fill=tk.X, padx=8, pady=(8, 0), before=self._log)
+                self._activity_progress.start()
         self._update_buttons()
 
         def target():
@@ -709,6 +727,8 @@ class PyPhotoFinderUI(tk.Tk):
         else:
             self._status_var.set("Done")
         self._cancel_copy_button.configure(state=tk.DISABLED, text="Cancel")
+        self._activity_progress.stop()
+        self._activity_progress_frame.pack_forget()
         self._copy_progress_frame.pack_forget()
         self._update_buttons()
 
@@ -733,7 +753,12 @@ class PyPhotoFinderUI(tk.Tk):
         self._missing_photos = {}
         self._finder = self._new_finder()
         self._android_listed = False
-        self._run_in_thread("Parsing reference directory", self._do_parse_reference, ("destination",))
+        self._run_in_thread(
+            "Parsing reference directory",
+            self._do_parse_reference,
+            ("destination",),
+            show_indeterminate_progress=True,
+        )
 
     def _do_parse_reference(self):
         self._finder.parse_reference_tree()
@@ -744,7 +769,12 @@ class PyPhotoFinderUI(tk.Tk):
             self._finder = self._new_finder()
         self._android_listed = False
         self._missing_photos = {}
-        self._run_in_thread("Listing Android photos", self._do_list_android, ("android_source",))
+        self._run_in_thread(
+            "Listing Android photos",
+            self._do_list_android,
+            ("android_source",),
+            show_indeterminate_progress=True,
+        )
 
     def _do_list_android(self):
         self._finder.list_android_photos(self._src_var.get().strip() or ANDROID_DCIM_PATH)
@@ -791,7 +821,12 @@ class PyPhotoFinderUI(tk.Tk):
         self._android_listed = False
         self._missing_photos = {}
         self._finder = self._new_finder()
-        self._run_in_thread("Running steps 1-3", self._do_run_all, ("android_source", "destination"))
+        self._run_in_thread(
+            "Running steps 1-3",
+            self._do_run_all,
+            ("android_source", "destination"),
+            show_indeterminate_progress=True,
+        )
 
     def _do_run_all(self):
         self._do_parse_reference()
